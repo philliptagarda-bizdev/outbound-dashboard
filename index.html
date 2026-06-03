@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Outbound Sales Agent Scorecard Simulator — CSRO</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Spline+Sans:wght@400;500;600&display=swap"
+        rel="stylesheet">
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        @media print {
+            .no-print {
+                display: none !important;
+            }
+
+            body {
+                background: #fff !important;
+            }
+
+            .print-page {
+                padding: 0 !important;
+                background: #fff !important;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo } = React;
+
+        // ---------- Outbound monthly targets (from scorecard goals table) ----------
+        const MONTHS = ["May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const REVENUE_TARGET = { May: 500, Jun: 750, Jul: 1000, Aug: 1500, Sep: 2000, Oct: 2000, Nov: 2500, Dec: 2500 };
+        const CONTACT_TARGET_PER_DAY = { May: 50, Jun: 55, Jul: 60, Aug: 70, Sep: 70, Oct: 70, Nov: 80, Dec: 80 };
+
+        const TIERS = [
+            { name: "Outstanding", min: 4.4, max: 5.0, incentive: "20,000 PHP", eligible: true, color: "#1b7f5c" },
+            { name: "Great", min: 3.8, max: 4.39, incentive: "10,000 PHP", eligible: true, color: "#3a8d4f" },
+            { name: "Good", min: 3.0, max: 3.79, incentive: "Not Eligible", eligible: false, color: "#b88a2e" },
+            { name: "Needs Development", min: 2.0, max: 2.99, incentive: "Not Eligible", eligible: false, color: "#c2671f" },
+            { name: "Red Flag", min: 0, max: 1.99, incentive: "Not Eligible", eligible: false, color: "#b03434" },
+        ];
+        const tierForScore = (s) => TIERS.find((t) => s >= t.min && s <= t.max + 0.0001) || TIERS[TIERS.length - 1];
+
+        const bandQA = (v) => (v >= 99 ? 5 : v >= 96 ? 4 : v >= 93 ? 3 : v >= 91 ? 2 : 1);
+        const bandRevenue = (v) => (v > 115 ? 5 : v >= 105 ? 4 : v >= 100 ? 3 : v >= 85 ? 2 : 1);
+        const bandContact = (v) => (v > 120 ? 5 : v >= 105 ? 4 : v >= 100 ? 3 : v >= 85 ? 2 : 1);
+        const bandLeads = (v) => (v > 15 ? 5 : v >= 12 ? 4 : v >= 9 ? 3 : v >= 4 ? 2 : 1);
+        const bandAttendance = (v) => (v >= 100 ? 5 : v >= 97 ? 4 : v >= 95 ? 3 : v >= 90 ? 2 : 1);
+        const bandAssessments = (v) => (v >= 95 ? 5 : v >= 90 ? 4 : v >= 85 ? 3 : v >= 80 ? 2 : 1);
+
+        const TRAINING_OPTS = [
+            { label: "100% within due date", band: 5 },
+            { label: "100% beyond due date", band: 1 },
+        ];
+        const DA_OPTS = [
+            { label: "0 new instance", band: 5 },
+            { label: "1 instance (Documented Verbal)", band: 4 },
+            { label: "2 instances (Documented Verbal)", band: 3 },
+            { label: "1 instance (First Written)", band: 2 },
+            { label: "1 instance (Final Written / Termination)", band: 1 },
+        ];
+
+        const COMMISSION = {
+            signup: { "1-Month": 0.65, "1-Year": 2, "2-Year": 3 },
+            postMBG: { "1-Month": 1, "1-Year": 5, "2-Year": 7 },
+        };
+
+        const bandColor = (b) => ({ 5: "#1b7f5c", 4: "#3a8d4f", 3: "#b88a2e", 2: "#c2671f", 1: "#b03434" }[b] || "#94908a");
+        const bandLabel = (b) => ({ 5: "Outstanding", 4: "Great", 3: "Good", 2: "Needs Dev", 1: "Red Flag" }[b] || "—");
+
+        function OutboundScorecard() {
+            const [month, setMonth] = useState("May");
+            const [workingDays, setWorkingDays] = useState(22);
+            const [agentName, setAgentName] = useState("");
+
+            const [inputs, setInputs] = useState({
+                training: 5, contacts: 1100, revenue: 500, leads: 10, qa: 95, attendance: 97, das: 5, assessments: 92,
+            });
+            const set = (k, v) => setInputs((s) => ({ ...s, [k]: v }));
+
+            const [units, setUnits] = useState({ "1-Month": 0, "1-Year": 0, "2-Year": 0 });
+            const setUnit = (k, v) => setUnits((s) => ({ ...s, [k]: Math.max(0, Number(v) || 0) }));
+
+            const revTarget = REVENUE_TARGET[month];
+            const revAttain = revTarget > 0 ? (Number(inputs.revenue) / revTarget) * 100 : 0;
+            const contactTarget = CONTACT_TARGET_PER_DAY[month] * (Number(workingDays) || 0);
+            const contactAttain = contactTarget > 0 ? (Number(inputs.contacts) / contactTarget) * 100 : 0;
+
+            const rows = useMemo(() => {
+                return [
+                    { key: "training", label: "Training Roll-Out & Module Completion", weight: 10, band: Number(inputs.training), type: "select", opts: TRAINING_OPTS },
+                    { key: "contacts", label: "Contact Attainment Rate", weight: 15, band: bandContact(contactAttain), type: "derived", derived: contactAttain, sub: `${Number(inputs.contacts) || 0} contacts ÷ target ${contactTarget} (${CONTACT_TARGET_PER_DAY[month]}/day × ${workingDays || 0} days)` },
+                    { key: "revenue", label: "Revenue Attainment Rate", weight: 25, band: bandRevenue(revAttain), type: "derived", derived: revAttain, sub: `$${Number(inputs.revenue) || 0} ÷ $${revTarget} target (${month})` },
+                    { key: "leads", label: "Leads Conversion Rate", weight: 15, band: bandLeads(Number(inputs.leads) || 0), type: "num", unit: "%", hint: ">15 → 5 · ≥12 → 4 · ≥9 → 3 · ≥4 → 2" },
+                    { key: "qa", label: "QA Score", weight: 15, band: bandQA(Number(inputs.qa) || 0), type: "num", unit: "%", hint: "≥99 → 5 · ≥96 → 4 · ≥93 → 3 · ≥91 → 2" },
+                    { key: "attendance", label: "Daily Attendance", weight: 5, band: bandAttendance(Number(inputs.attendance) || 0), type: "num", unit: "%", hint: "100 → 5 · ≥97 → 4 · ≥95 → 3 · ≥90 → 2" },
+                    { key: "das", label: "DA's (monthly)", weight: 5, band: Number(inputs.das), type: "select", opts: DA_OPTS },
+                    { key: "assessments", label: "Monthly Assessments (L&C)", weight: 10, band: bandAssessments(Number(inputs.assessments) || 0), type: "num", unit: "%", hint: "≥95 → 5 · ≥90 → 4 · ≥85 → 3 · ≥80 → 2" },
+                ].map((r) => ({ ...r, weighted: r.band * (r.weight / 100) }));
+            }, [inputs, contactAttain, revAttain, contactTarget, revTarget, month, workingDays]);
+
+            const totalScore = useMemo(() => rows.reduce((a, r) => a + r.weighted, 0), [rows]);
+            const tier = tierForScore(totalScore);
+
+            const gates = useMemo(() => {
+                const qa = Number(inputs.qa) || 0;
+                const att = Number(inputs.attendance) || 0;
+                const conv = Number(inputs.leads) || 0;
+                const noAutofail = rows.every((r) => r.band > 1);
+                return [
+                    { label: "Presale QA Average ≥ 93%", pass: qa >= 93 },
+                    { label: "No Auto-fail (no Red Flag metric)", pass: noAutofail },
+                    { label: "Attendance ≥ 90%", pass: att >= 90 },
+                    { label: "Leads Conversion > 10%", pass: conv > 10 },
+                ];
+            }, [inputs, rows]);
+            const deduction = gates.filter((g) => !g.pass).length * 25;
+
+            const commission = useMemo(() => {
+                let signup = 0, post = 0;
+                for (const k of Object.keys(units)) {
+                    signup += units[k] * COMMISSION.signup[k];
+                    post += units[k] * COMMISSION.postMBG[k];
+                }
+                return { signup, post, total: signup + post };
+            }, [units]);
+
+            return (
+                <div style={S.page} className="print-page">
+                    <div style={S.shell}>
+                        <header style={S.header}>
+                            <div>
+                                <div style={S.kicker}>CSRO · Customer Support Revenue Operations</div>
+                                <h1 style={S.h1}>Outbound Sales Agent Scorecard</h1>
+                                <p style={S.sub}>Run your numbers. See your tier, incentive eligibility, and projected commission in real time.</p>
+                                <div style={S.nameRow} className="no-print">
+                                    <label style={S.nameLabel}>Agent / Note</label>
+                                    <input value={agentName} onChange={(e) => setAgentName(e.target.value)} placeholder="optional — appears on printout" style={S.nameInput} />
+                                </div>
+                                {agentName ? <div style={S.namePrint}>{agentName}</div> : null}
+                            </div>
+                            <div style={S.headerRight}>
+                                <div style={S.monthBox}>
+                                    <label style={S.monthLabel}>Performance Month</label>
+                                    <select value={month} onChange={(e) => setMonth(e.target.value)} style={S.monthSelect}>
+                                        {MONTHS.map((m) => <option key={m} value={m}>{m} 2026</option>)}
+                                    </select>
+                                    <div style={S.targetMini}>Targets: ${REVENUE_TARGET[month].toLocaleString()} rev · {CONTACT_TARGET_PER_DAY[month]} contacts/day</div>
+                                </div>
+                                <button className="no-print" onClick={() => window.print()} style={S.printBtn}>Print / Save PDF</button>
+                            </div>
+                        </header>
+
+                        <div style={S.grid}>
+                            <section style={S.card}>
+                                <div style={S.cardTitle}>Performance Inputs</div>
+
+                                <div style={S.metricRow}>
+                                    <div style={S.metricHead}>
+                                        <span style={S.metricLabel}>Working Days Rendered</span>
+                                        <span style={S.weightChip}>drives contact target</span>
+                                    </div>
+                                    <div style={S.metricControl}>
+                                        <div style={S.inputWrap}>
+                                            <input type="number" value={workingDays} onChange={(e) => setWorkingDays(e.target.value)} style={S.input} />
+                                            <span style={S.unit}>days</span>
+                                        </div>
+                                        <span style={S.calcNote}>Contact target = {CONTACT_TARGET_PER_DAY[month]} × {workingDays || 0} = <strong>{contactTarget}</strong></span>
+                                    </div>
+                                </div>
+
+                                {rows.map((r) => (
+                                    <div key={r.key} style={S.metricRow}>
+                                        <div style={S.metricHead}>
+                                            <span style={S.metricLabel}>{r.label}</span>
+                                            <span style={S.weightChip}>{r.weight}%</span>
+                                        </div>
+                                        <div style={S.metricControl}>
+                                            {r.type === "num" && (
+                                                <div style={S.inputWrap}>
+                                                    <input type="number" value={inputs[r.key]} onChange={(e) => set(r.key, e.target.value)} style={S.input} />
+                                                    <span style={S.unit}>{r.unit}</span>
+                                                </div>
+                                            )}
+                                            {r.type === "select" && (
+                                                <select value={inputs[r.key]} onChange={(e) => set(r.key, Number(e.target.value))} style={S.select}>
+                                                    {r.opts.map((o) => <option key={o.band} value={o.band}>{o.label}</option>)}
+                                                </select>
+                                            )}
+                                            {r.type === "derived" && (
+                                                <div style={S.inputWrap}>
+                                                    <input type="number" value={inputs[r.key]} onChange={(e) => set(r.key, e.target.value)} style={S.input} />
+                                                    <span style={S.unit}>{r.key === "revenue" ? "$" : "raw"}</span>
+                                                </div>
+                                            )}
+                                            {r.type === "derived" && <span style={S.attainBadge}>= {r.derived.toFixed(1)}% attainment</span>}
+                                            <span style={{ ...S.bandPill, background: bandColor(r.band) }}>{r.band} · {bandLabel(r.band)}</span>
+                                        </div>
+                                        {r.sub && <div style={S.hint}>{r.sub}</div>}
+                                        {r.hint && <div style={S.hint}>{r.hint}</div>}
+                                    </div>
+                                ))}
+                            </section>
+
+                            <div style={S.rightCol}>
+                                <section style={{ ...S.card, ...S.scoreCard, borderColor: tier.color }}>
+                                    <div style={S.cardTitle}>Overall Score</div>
+                                    <div style={S.scoreBig}>{totalScore.toFixed(2)}<span style={S.scoreMax}>/5.00</span></div>
+                                    <div style={{ ...S.tierBanner, background: tier.color }}>{tier.name}</div>
+                                    <div style={S.incentiveLine}>
+                                        <span>Individual incentive</span>
+                                        <strong style={{ color: tier.eligible ? tier.color : "#9a9690" }}>{tier.incentive}</strong>
+                                    </div>
+                                    <div style={S.scoreBarTrack}>
+                                        <div style={{ ...S.scoreBarFill, width: `${(totalScore / 5) * 100}%`, background: tier.color }} />
+                                    </div>
+                                </section>
+
+                                <section style={S.card}>
+                                    <div style={S.cardTitle}>Team Incentive Gates</div>
+                                    <p style={S.gateNote}>Each failed gate cuts the 5% team pool payout by 25%.</p>
+                                    {gates.map((g) => (
+                                        <div key={g.label} style={S.gateRow}>
+                                            <span style={{ ...S.gateDot, background: g.pass ? "#1b7f5c" : "#b03434" }}>{g.pass ? "✓" : "✕"}</span>
+                                            <span style={S.gateLabel}>{g.label}</span>
+                                        </div>
+                                    ))}
+                                    <div style={S.deductionRow}>
+                                        <span>Pool deduction</span>
+                                        <strong style={{ color: deduction > 0 ? "#b03434" : "#1b7f5c" }}>−{deduction}%</strong>
+                                    </div>
+                                </section>
+
+                                <section style={S.card}>
+                                    <div style={S.cardTitle}>Commission Estimator</div>
+                                    <p style={S.gateNote}>Enter sales by plan to project earnings.</p>
+                                    <div style={S.commHead}>
+                                        <span></span><span style={S.commCol}>Units</span><span style={S.commCol}>Sign-up</span><span style={S.commCol}>Post-MBG</span>
+                                    </div>
+                                    {Object.keys(units).map((k) => (
+                                        <div key={k} style={S.commRow}>
+                                            <span style={S.commPlan}>{k}</span>
+                                            <input type="number" value={units[k]} onChange={(e) => setUnit(k, e.target.value)} style={S.commInput} />
+                                            <span style={S.commCol}>${(units[k] * COMMISSION.signup[k]).toFixed(2)}</span>
+                                            <span style={S.commCol}>${(units[k] * COMMISSION.postMBG[k]).toFixed(2)}</span>
+                                        </div>
+                                    ))}
+                                    <div style={S.commTotal}><span>Projected total</span><strong>${commission.total.toFixed(2)}</strong></div>
+                                    <div style={S.commBreak}>Sign-up ${commission.signup.toFixed(2)} · Post-MBG ${commission.post.toFixed(2)}</div>
+                                </section>
+                            </div>
+                        </div>
+
+                        <footer style={S.footer}>
+                            Outbound Sales Agent Scorecard — bands, weights, and monthly targets per the CSRO goals table.
+                            Commission per Sales Commission schedule. For self-assessment and coaching; official scoring is system-of-record.
+                        </footer>
+                    </div>
+                </div>
+            );
+        }
+
+        const ink = "#211f1c";
+        const paper = "#f4f1ea";
+        const line = "#ddd6c9";
+
+        const S = {
+            page: { fontFamily: "'Spline Sans', sans-serif", background: paper, color: ink, minHeight: "100vh", padding: "28px 18px" },
+            shell: { maxWidth: 1080, margin: "0 auto" },
+            header: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap", marginBottom: 24, paddingBottom: 20, borderBottom: `2px solid ${ink}` },
+            kicker: { fontSize: 11, letterSpacing: "0.14em", textTransform: "uppercase", color: "#8a8478", fontWeight: 600 },
+            h1: { fontFamily: "'Fraunces', serif", fontSize: 34, margin: "6px 0 4px", fontWeight: 600, lineHeight: 1.05 },
+            sub: { margin: 0, fontSize: 14, color: "#6b665d", maxWidth: 460 },
+            nameRow: { display: "flex", alignItems: "center", gap: 8, marginTop: 12 },
+            nameLabel: { fontSize: 11, letterSpacing: "0.08em", textTransform: "uppercase", color: "#8a8478", fontWeight: 600 },
+            nameInput: { border: `1px solid ${line}`, borderRadius: 8, padding: "7px 10px", fontSize: 13, fontFamily: "inherit", background: "#fff", width: 240 },
+            namePrint: { fontSize: 13, color: "#6b665d", marginTop: 10, fontWeight: 600 },
+            headerRight: { display: "flex", flexDirection: "column", gap: 10, alignItems: "flex-end" },
+            monthBox: { display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end" },
+            monthLabel: { fontSize: 11, letterSpacing: "0.1em", textTransform: "uppercase", color: "#8a8478", fontWeight: 600 },
+            monthSelect: { border: `1px solid ${ink}`, borderRadius: 8, padding: "9px 14px", fontSize: 14, fontWeight: 600, fontFamily: "inherit", background: "#fff", cursor: "pointer" },
+            targetMini: { fontSize: 11, color: "#9a9488" },
+            printBtn: { border: `1px solid ${ink}`, background: ink, color: paper, borderRadius: 8, padding: "9px 16px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" },
+            grid: { display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 18, alignItems: "start" },
+            rightCol: { display: "flex", flexDirection: "column", gap: 18 },
+            card: { background: "#fdfcf8", border: `1px solid ${line}`, borderRadius: 14, padding: 20, boxShadow: "0 1px 0 rgba(0,0,0,0.02)" },
+            cardTitle: { fontFamily: "'Fraunces', serif", fontSize: 17, fontWeight: 600, marginBottom: 14 },
+            metricRow: { padding: "12px 0", borderBottom: `1px solid ${line}` },
+            metricHead: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
+            metricLabel: { fontSize: 13.5, fontWeight: 500 },
+            weightChip: { fontSize: 11, fontWeight: 600, color: "#8a8478", background: "#efe9dc", padding: "2px 8px", borderRadius: 6 },
+            metricControl: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" },
+            inputWrap: { display: "flex", alignItems: "center", border: `1px solid ${line}`, borderRadius: 8, overflow: "hidden", background: "#fff" },
+            input: { border: "none", padding: "8px 10px", fontSize: 14, width: 80, outline: "none", fontFamily: "inherit", background: "transparent" },
+            unit: { padding: "0 10px", fontSize: 13, color: "#8a8478" },
+            select: { border: `1px solid ${line}`, borderRadius: 8, padding: "8px 10px", fontSize: 13, fontFamily: "inherit", background: "#fff", maxWidth: 240 },
+            attainBadge: { fontSize: 12, fontWeight: 600, color: "#6b665d", background: "#efe9dc", padding: "4px 9px", borderRadius: 6 },
+            calcNote: { fontSize: 12, color: "#6b665d" },
+            bandPill: { color: "#fff", fontSize: 11.5, fontWeight: 600, padding: "4px 10px", borderRadius: 20 },
+            hint: { fontSize: 11, color: "#9a9488", marginTop: 6 },
+            scoreCard: { borderWidth: 2, textAlign: "center" },
+            scoreBig: { fontFamily: "'Fraunces', serif", fontSize: 58, fontWeight: 600, lineHeight: 1 },
+            scoreMax: { fontSize: 20, color: "#9a9488", fontWeight: 500 },
+            tierBanner: { color: "#fff", fontWeight: 600, fontSize: 15, padding: "8px 0", borderRadius: 8, margin: "14px 0 12px", letterSpacing: "0.02em" },
+            incentiveLine: { display: "flex", justifyContent: "space-between", fontSize: 13.5, padding: "0 4px 12px" },
+            scoreBarTrack: { height: 8, background: "#e7e1d4", borderRadius: 6, overflow: "hidden" },
+            scoreBarFill: { height: "100%", borderRadius: 6, transition: "width 0.4s ease" },
+            gateNote: { fontSize: 12, color: "#8a8478", margin: "0 0 12px" },
+            gateRow: { display: "flex", alignItems: "center", gap: 10, padding: "6px 0" },
+            gateDot: { width: 20, height: 20, borderRadius: "50%", color: "#fff", fontSize: 12, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 },
+            gateLabel: { fontSize: 13 },
+            deductionRow: { display: "flex", justifyContent: "space-between", marginTop: 12, paddingTop: 12, borderTop: `1px solid ${line}`, fontSize: 14 },
+            commHead: { display: "grid", gridTemplateColumns: "1.1fr 0.7fr 0.8fr 0.9fr", fontSize: 11, color: "#8a8478", fontWeight: 600, marginBottom: 6 },
+            commCol: { textAlign: "right" },
+            commRow: { display: "grid", gridTemplateColumns: "1.1fr 0.7fr 0.8fr 0.9fr", alignItems: "center", gap: 6, padding: "5px 0", fontSize: 13 },
+            commPlan: { fontWeight: 500 },
+            commInput: { border: `1px solid ${line}`, borderRadius: 6, padding: "6px 8px", fontSize: 13, width: "100%", boxSizing: "border-box", fontFamily: "inherit", textAlign: "right" },
+            commTotal: { display: "flex", justifyContent: "space-between", marginTop: 12, paddingTop: 12, borderTop: `1px solid ${line}`, fontSize: 16, fontFamily: "'Fraunces', serif", fontWeight: 600 },
+            commBreak: { fontSize: 11.5, color: "#9a9488", marginTop: 4, textAlign: "right" },
+            footer: { marginTop: 22, fontSize: 11.5, color: "#9a9488", lineHeight: 1.6, textAlign: "center" },
+        };
+
+        ReactDOM.createRoot(document.getElementById("root")).render(<OutboundScorecard />);
+    </script>
+</body>
+
+</html>
