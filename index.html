@@ -12,6 +12,7 @@
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <style>
         html,
         body {
@@ -144,6 +145,55 @@
                 return { signup, post, total: signup + post };
             }, [units]);
 
+            function downloadXLSX() {
+                const aoa = [
+                    ["Outbound Sales Agent Scorecard — CSRO"],
+                    [],
+                    ["Agent / Note", agentName || "—"],
+                    ["Month", `${month} 2026`],
+                    ["Working Days", Number(workingDays) || 0],
+                    [],
+                    ["PERFORMANCE METRICS"],
+                    ["Metric", "Weight (%)", "Input / Attainment", "Band (1–5)", "Band Label", "Weighted Score"],
+                    ...rows.map((r) => [
+                        r.label,
+                        r.weight,
+                        r.type === "derived" ? `${r.derived.toFixed(1)}% attainment` : inputs[r.key],
+                        r.band,
+                        bandLabel(r.band),
+                        Number(r.weighted.toFixed(4)),
+                    ]),
+                    [],
+                    ["OVERALL SCORE", "", "", "", "", Number(totalScore.toFixed(2))],
+                    ["Tier", tier.name],
+                    ["Individual Incentive", tier.incentive],
+                    [],
+                    ["TEAM INCENTIVE GATES"],
+                    ["Gate", "Result"],
+                    ...gates.map((g) => [g.label, g.pass ? "PASS" : "FAIL"]),
+                    ["Pool Deduction", `−${deduction}%`],
+                    [],
+                    ["COMMISSION ESTIMATOR"],
+                    ["Plan", "Units", "Sign-up ($)", "Post-MBG ($)"],
+                    ...Object.keys(units).map((k) => [
+                        k,
+                        units[k],
+                        Number((units[k] * COMMISSION.signup[k]).toFixed(2)),
+                        Number((units[k] * COMMISSION.postMBG[k]).toFixed(2)),
+                    ]),
+                    ["Sign-up Total", "", Number(commission.signup.toFixed(2)), ""],
+                    ["Post-MBG Total", "", "", Number(commission.post.toFixed(2))],
+                    ["Projected Total Commission", `$${commission.total.toFixed(2)}`],
+                ];
+
+                const ws = XLSX.utils.aoa_to_sheet(aoa);
+                ws["!cols"] = [{ wch: 40 }, { wch: 12 }, { wch: 26 }, { wch: 12 }, { wch: 16 }, { wch: 16 }];
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Scorecard");
+                const slug = agentName ? agentName.replace(/\s+/g, "_") + "_" : "";
+                XLSX.writeFile(wb, `scorecard_${slug}${month}_2026.xlsx`);
+            }
+
             return (
                 <div style={S.page} className="print-page">
                     <div style={S.shell}>
@@ -166,7 +216,10 @@
                                     </select>
                                     <div style={S.targetMini}>Targets: ${REVENUE_TARGET[month].toLocaleString()} rev · {CONTACT_TARGET_PER_DAY[month]} contacts/day</div>
                                 </div>
-                                <button className="no-print" onClick={() => window.print()} style={S.printBtn}>Print / Save PDF</button>
+                                <div className="no-print" style={{ display: "flex", gap: 8 }}>
+                                    <button onClick={() => window.print()} style={S.printBtn}>Print / Save PDF</button>
+                                    <button onClick={downloadXLSX} style={S.xlsxBtn}>Download XLSX</button>
+                                </div>
                             </div>
                         </header>
 
@@ -300,6 +353,7 @@
             monthSelect: { border: `1px solid ${ink}`, borderRadius: 8, padding: "9px 14px", fontSize: 14, fontWeight: 600, fontFamily: "inherit", background: "#fff", cursor: "pointer" },
             targetMini: { fontSize: 11, color: "#9a9488" },
             printBtn: { border: `1px solid ${ink}`, background: ink, color: paper, borderRadius: 8, padding: "9px 16px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" },
+            xlsxBtn: { border: `1px solid #1b7f5c`, background: "#1b7f5c", color: "#fff", borderRadius: 8, padding: "9px 16px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" },
             grid: { display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 18, alignItems: "start" },
             rightCol: { display: "flex", flexDirection: "column", gap: 18 },
             card: { background: "#fdfcf8", border: `1px solid ${line}`, borderRadius: 14, padding: 20, boxShadow: "0 1px 0 rgba(0,0,0,0.02)" },
