@@ -163,8 +163,8 @@
                         r.type === "derived"
                             ? `${r.derived.toFixed(1)}% attainment`
                             : r.type === "select"
-                            ? (r.opts.find((o) => o.band === r.band) || {}).label || r.band
-                            : inputs[r.key],
+                                ? (r.opts.find((o) => o.band === r.band) || {}).label || r.band
+                                : inputs[r.key],
                         r.band,
                         bandLabel(r.band),
                         r.weighted.toFixed(4),
